@@ -1,0 +1,12 @@
+.env
+*.env
+data/events.jsonl
+data/telemetry_archive.parquet
+*.parquet
+*.jsonl
+outputs/
+__pycache__/
+*.pyc
+.venv/
+venv/
+.DS_Store
