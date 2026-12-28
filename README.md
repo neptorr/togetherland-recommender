@@ -1,22 +1,24 @@
-# Togetherland — Implicit-Feedback Recommendation System
+# Togetherland Recommendation System
 
-A standalone **Recommendation System** built for **`[ RELAPSE ] Togetherland | CH 1`** (Roblox), recommending untried **islands, activities, and music playlists** from implicit player behavior—plus a companion **in-game contextual `For You` music recommender** with cold-start country priors, live skip adaptation, and persistent DataStore profiles.
+A student project exploring **implicit-feedback recommendation systems** using gameplay data from my Roblox game **`[ RELAPSE ] Togetherland | CH 1`**.
 
-## Algorithms Covered
-1. **Implicit Feedback Weighting + Log Scaling (`np.log1p`)** — builds a `player_hash × item` matrix from dwell time, island transitions, fishing catches, shooter matches, storyline progression, and music plays without requiring star ratings.
-2. **Item-Item Collaborative Filtering (Cosine Similarity)** — computes interpretable `"players who loved X also loved Y"` scores and exports a compact `item_similarity_matrix.csv` ready to embed directly in `Luau`.
-3. **Matrix Factorization (`TruncatedSVD`)** — uncovers latent player archetypes (*chill social*, *fisher/story*, *action gamer*, *music lover*).
-4. **Cold-Start Popularity Fallback** — provides sensible Top-3 suggestions for brand-new players with zero history.
-5. **Leave-One-Out Ranking Evaluation (`HitRate@3`)** — masks 1 active item per player to compare Item-CF vs. SVD ranking quality.
+Instead of explicit 1–5 star ratings (which games rarely have), this recommends untried **islands, activities, and music playlists** from player behavior like dwell time, island visits, fish catches, shooter matches, storyline progress, and music plays.
 
-## Run Locally
+## What's Inside (`recommender.py`)
+- **Implicit Feedback + Log Scaling (`np.log1p`):** Builds a `player_hash × item` matrix and dampens heavy power users so one activity doesn't dominate everything.
+- **Item-Item Collaborative Filtering (Cosine Similarity):** Finds similar activities (`"players who enjoyed X also tried Y"`) and saves a small `item_similarity_matrix.csv` that can be embedded directly in Roblox `Luau`.
+- **Matrix Factorization (`TruncatedSVD`):** Learns latent taste factors across different player styles.
+- **Cold-Start Fallback:** Uses popularity ranking when a brand-new player has no history yet.
+- **Leave-One-Out Evaluation (`HitRate@3`):** Hides one active item per player to compare how often Item-CF vs. SVD ranks it in the Top 3.
+
+## Running Locally
 
 ```powershell
 pip install -r requirements.txt
 python recommender.py
 ```
 
-If `data/events.jsonl` has fewer than 10 unique live players, the script automatically generates a clearly labeled **180-player synthetic demo** matching Togetherland's exact schema so you can run and study the pipeline immediately.
+If there are fewer than 10 live players in `data/events.jsonl`, the script automatically generates a clearly labeled **180-player synthetic demo** matching Togetherland's schema so you can run and test everything right away.
 
-## Author
-**Aryan Kumar** (`@neptorr`)
+## License
+Licensed under the [MIT License](LICENSE).
