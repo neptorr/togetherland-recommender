@@ -16,16 +16,18 @@ Instead of explicit 1–5 star ratings (which games rarely have), this builds a 
 ## Live Evaluation Results (`38 active players × 8 active items`)
 
 - **Matrix sparsity:** **`70.1%` zeros** *(items with no per-player events in this window — `DJZone` server-level plays, `PavilionPiano`, and `Guitar_Global` — are excluded automatically; `C.Hindi` / `C.English` guitar variants are merged into `Guitar_Hindi` / `Guitar_English`)*
-- **Evaluation protocol:** Shared leave-one-out split across **`n=28` eligible players** (those with `≥ 2` active items), **`15` repeats**, refitting every model on the masked training matrix only.
+- **Evaluation protocol:** Shared leave-one-out split across the **same `n=28` eligible players** repeated **`15` times** (not 420 independent players), refitting every model on the masked training matrix only. CIs use a **paired player-cluster bootstrap** across all repeats.
 - **Cold-start Popularity Top-3:** `Guitar_English` (18 players), `Guitar_Hindi` (16), `Fishing` (15)
 
-| Model | `HitRate@3` (15 repeats) | `95% CI` (last run) | `NDCG@3` |
+| Model | `HitRate@3` (15 repeats) | Paired `95% CI` | `NDCG@3` |
 | :--- | ---: | ---: | ---: |
-| **Item-Item CF (Cosine)** | **`73.3% ± 2.6%`** | `[57.1%, 89.3%]` | **`0.558 ± 0.027`** |
-| **Popularity Baseline** | **`72.6% ± 5.0%`** | `[46.4%, 82.1%]` | **`0.556 ± 0.052`** |
-| **TruncatedSVD (`k=4`)** | **`58.8% ± 2.6%`** | `[39.3%, 75.0%]` | **`0.455 ± 0.019`** |
+| **Item-Item CF (Cosine)** | **`73.3% ± 2.6%`** | `[57.4%, 86.7%]` | **`0.558 ± 0.027`** |
+| **Popularity Baseline** | **`72.6% ± 5.0%`** | `[58.1%, 85.5%]` | **`0.556 ± 0.052`** |
+| **TruncatedSVD (`k=4`)** | **`58.8% ± 2.6%`** | `[40.2%, 75.2%]` | **`0.455 ± 0.019`** |
 
-> **Honest takeaway:** Across 15 shared splits, **Item-CF and Popularity are essentially tied** with heavily overlapping 95% CIs (`n=28` eligible players is still small). Using popularity as a cold-start fallback and switching to Item-CF once a player builds history is the safest choice until more multi-player data arrives.
+- **Paired difference (`Item-CF − Popularity`):** **`+0.7%`** (`95% CI: [-20.2%, +20.7%]`) — zero statistically meaningful gap yet at `n=28`.
+
+> **Honest takeaway:** Across 15 shared splits, **Item-CF and Popularity are statistically indistinguishable** (`95% CI` spans `-20.2%` to `+20.7%`). Using popularity as a cold-start fallback and switching to Item-CF once a player builds history is the safest choice until more multi-player data arrives.
 
 ![Togetherland Recommender Results](assets/recommender_eval_v2.png)
 

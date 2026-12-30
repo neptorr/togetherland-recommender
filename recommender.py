@@ -42,10 +42,13 @@ def build_implicit_matrix_from_live(df: pd.DataFrame) -> pd.DataFrame:
     scores = {}
 
     def add(player: str, item: str, weight: float):
-        if item not in ITEMS or not player or str(player).startswith("server_"):
+        if item not in ITEMS or not isinstance(player, str) or not player.strip() or player.startswith("server_"):
             return
         scores.setdefault(player, {})
         scores[player][item] = scores[player].get(item, 0.0) + weight
+
+    if df.empty:
+        return pd.DataFrame(columns=[])
 
     for _, row in df.iterrows():
         p = row.get("player_hash")
@@ -79,6 +82,8 @@ def build_implicit_matrix_from_live(df: pd.DataFrame) -> pd.DataFrame:
                 add(p, "DJZone", 1.0)
 
     mat = pd.DataFrame.from_dict(scores, orient="index").fillna(0.0)
+    if mat.empty:
+        return mat
     active_cols = [c for c in ITEMS if c in mat.columns and mat[c].sum() > 0]
     return mat[active_cols]
 
@@ -197,17 +202,16 @@ def evaluate_all_models(
     eligible = [pid for pid in mat.index if int((mat.loc[pid] > 0).sum()) >= 2]
     rng = np.random.default_rng(seed)
 
-    results = {name: {"hr_runs": [], "ndcg_runs": [], "last_hits": []} for name in ("popularity", "item_cf", "svd")}
+    n_el = len(eligible)
+    hr_mat = {name: np.zeros((n_repeats, n_el)) for name in ("popularity", "item_cf", "svd")}
+    ndcg_mat = {name: np.zeros((n_repeats, n_el)) for name in ("popularity", "item_cf", "svd")}
 
-    for _ in range(n_repeats):
-        hr = {name: [] for name in results}
-        ndcg = {name: [] for name in results}
-
-        for pid in eligible:
+    for r in range(n_repeats):
+        for j, pid in enumerate(eligible):
             active = mat.loc[pid][mat.loc[pid] > 0].index.tolist()
             hidden = str(rng.choice(active))
 
-            # Mask ONLY this held-out interaction in-place on a single copy
+            # Mask ONLY this held-out interaction on a single copy
             train_mat = mat.copy()
             train_mat.at[pid, hidden] = 0.0
             user_raw = train_mat.loc[pid]
@@ -222,28 +226,37 @@ def evaluate_all_models(
                 "svd": [it for it, _ in score_svd(pid, user_raw, recon_df, top_k=k)],
             }
             for name, rec_items in preds.items():
-                hr[name].append(1.0 if hidden in rec_items else 0.0)
-                ndcg[name].append(ndcg_at_k(hidden, rec_items, k=k))
+                hr_mat[name][r, j] = 1.0 if hidden in rec_items else 0.0
+                ndcg_mat[name][r, j] = ndcg_at_k(hidden, rec_items, k=k)
 
-        for name in results:
-            results[name]["hr_runs"].append(float(np.mean(hr[name])))
-            results[name]["ndcg_runs"].append(float(np.mean(ndcg[name])))
-            results[name]["last_hits"] = hr[name]
+    # Paired player-cluster bootstrap across ALL repeats simultaneously:
+    # resample players with replacement and keep all repeats for each player together.
+    boot_rng = np.random.default_rng(42)
+    boot_idx = boot_rng.integers(0, n_el, size=(1000, n_el))
 
     summary = {}
-    for name, d in results.items():
-        hits_arr = np.asarray(d["last_hits"])
-        ci_lo, ci_hi = bootstrap_ci(hits_arr)
+    for name in ("popularity", "item_cf", "svd"):
+        per_player_hr = hr_mat[name].mean(axis=0)
+        per_repeat_hr = hr_mat[name].mean(axis=1)
+        per_repeat_ndcg = ndcg_mat[name].mean(axis=1)
+        boot_means = per_player_hr[boot_idx].mean(axis=1)
         summary[name] = {
-            "n_players": len(eligible),
+            "n_players": n_el,
             "n_repeats": n_repeats,
-            "hr_mean": float(np.mean(d["hr_runs"])),
-            "hr_std": float(np.std(d["hr_runs"])),
-            "ndcg_mean": float(np.mean(d["ndcg_runs"])),
-            "ndcg_std": float(np.std(d["ndcg_runs"])),
-            "last_hits": int(hits_arr.sum()),
-            "ci_95": (ci_lo, ci_hi),
+            "hr_mean": float(per_repeat_hr.mean()),
+            "hr_std": float(per_repeat_hr.std()),
+            "ndcg_mean": float(per_repeat_ndcg.mean()),
+            "ndcg_std": float(per_repeat_ndcg.std()),
+            "ci_95": (float(np.percentile(boot_means, 2.5)), float(np.percentile(boot_means, 97.5))),
         }
+
+    diff_per_player = (hr_mat["item_cf"] - hr_mat["popularity"]).mean(axis=0)
+    diff_boot = diff_per_player[boot_idx].mean(axis=1)
+    summary["item_cf_minus_pop_ci"] = (
+        float(diff_per_player.mean()),
+        float(np.percentile(diff_boot, 2.5)),
+        float(np.percentile(diff_boot, 97.5)),
+    )
     return summary
 
 
@@ -276,14 +289,17 @@ def main():
     eval_res = evaluate_all_models(mat, k=3, n_repeats=15, seed=7)
     n_el = eval_res["item_cf"]["n_players"]
     n_rep = eval_res["item_cf"]["n_repeats"]
-    print(f"\n[Shared Leave-One-Out Evaluation — n={n_el} eligible players, {n_rep} repeats, refit per split]")
-    for name, m in eval_res.items():
+    print(f"\n[Shared Leave-One-Out Evaluation — n={n_el} players (same players across {n_rep} repeats), refit per split]")
+    for name in ("popularity", "item_cf", "svd"):
+        m = eval_res[name]
         lo, hi = m["ci_95"]
         print(
             f"  {name:11s} | HitRate@3: {m['hr_mean']:.1%} ± {m['hr_std']:.1%} "
-            f"(last run: {m['last_hits']}/{n_el}, 95% CI [{lo:.1%}, {hi:.1%}]) "
+            f"(paired 95% CI [{lo:.1%}, {hi:.1%}]) "
             f"| NDCG@3: {m['ndcg_mean']:.3f} ± {m['ndcg_std']:.3f}"
         )
+    diff_mean, diff_lo, diff_hi = eval_res["item_cf_minus_pop_ci"]
+    print(f"  Item-CF - Popularity HR@3: {diff_mean:+.1%} (paired 95% CI [{diff_lo:+.1%}, {diff_hi:+.1%}])")
 
 
 if __name__ == "__main__":

@@ -49,6 +49,21 @@ class TestRecommender(unittest.TestCase):
             self.assertTrue(0.0 <= res[name]["ndcg_mean"] <= 1.0)
             lo, hi = res[name]["ci_95"]
             self.assertLessEqual(lo, hi)
+        _, dlo, dhi = res["item_cf_minus_pop_ci"]
+        self.assertLessEqual(dlo, dhi)
+
+    def test_build_matrix_skips_invalid_players(self):
+        import pandas as pd
+        from recommender import build_implicit_matrix_from_live
+        df = pd.DataFrame([
+            {"player_hash": float("nan"), "event_type": "fish_caught", "realm": "Main"},
+            {"player_hash": "", "event_type": "fish_caught", "realm": "Main"},
+            {"player_hash": "server_1", "event_type": "music_play", "realm": "Main", "meta": {"source": "DJZone"}},
+            {"player_hash": "p_abc", "event_type": "fish_caught", "realm": "Main"},
+        ])
+        mat = build_implicit_matrix_from_live(df)
+        self.assertEqual(list(mat.index), ["p_abc"])
+        self.assertEqual(list(mat.columns), ["Fishing"])
 
 
 if __name__ == "__main__":

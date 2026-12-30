@@ -38,12 +38,15 @@ def main():
     eval_res = evaluate_all_models(mat, k=3, n_repeats=15, seed=7)
     n_el = eval_res["item_cf"]["n_players"]
     print(f"Mode: {mode} | Eligible n={n_el} | Sparsity: {(mat.to_numpy() == 0).mean():.1%}")
-    for name, m in eval_res.items():
+    for name in ("popularity", "item_cf", "svd"):
+        m = eval_res[name]
         lo, hi = m["ci_95"]
         print(
             f"  {name:11s}: HR@3={m['hr_mean']:.1%} ± {m['hr_std']:.1%} "
-            f"(CI [{lo:.1%}, {hi:.1%}]) | NDCG@3={m['ndcg_mean']:.3f} ± {m['ndcg_std']:.3f}"
+            f"(paired CI [{lo:.1%}, {hi:.1%}]) | NDCG@3={m['ndcg_mean']:.3f} ± {m['ndcg_std']:.3f}"
         )
+    dm, dlo, dhi = eval_res["item_cf_minus_pop_ci"]
+    print(f"  Item-CF - Popularity: {dm:+.1%} (paired 95% CI [{dlo:+.1%}, {dhi:+.1%}])")
 
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14, 6), gridspec_kw={"width_ratios": [1.45, 1]})
     fig.suptitle(f"Togetherland Implicit-Feedback Recommender — {mode}", fontsize=13.5, fontweight="bold", y=0.98)
