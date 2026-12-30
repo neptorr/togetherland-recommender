@@ -96,7 +96,7 @@ def main():
     ax2.grid(True, axis="y")
 
     plt.tight_layout(rect=[0, 0, 1, 0.93])
-    out = ASSETS_DIR / "recommender_results.png"
+    out = ASSETS_DIR / "recommender_eval_live.png"
     plt.savefig(out, dpi=150, facecolor=fig.get_facecolor())
     plt.close(fig)
     print(f"Saved {out}")

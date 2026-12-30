@@ -26,7 +26,7 @@ Instead of explicit 1–5 star ratings (which games rarely have), this builds a 
 
 > **Honest ML takeaway:** Testing against a simple popularity baseline revealed why hybrid cold-start fallback matters. With only `38` active players across the 8 observed items, popularity slightly outperforms CF/SVD — so using popularity for new/sparse users and switching to Item-CF once a player builds history gives the best experience.
 
-![Togetherland Recommender Results](assets/recommender_results.png)
+![Togetherland Recommender Results](assets/recommender_eval_live.png)
 
 ---
 
