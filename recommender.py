@@ -3,8 +3,10 @@ Implicit-feedback recommendation system for Togetherland.
 
 Builds a player x item interaction matrix from telemetry events (dwell time,
 fish catches, shooter matches, storyline steps, music plays), compares
-Item-Item Collaborative Filtering (cosine similarity) vs. TruncatedSVD using
-leave-one-out HitRate@3, and exports item_similarity_matrix.csv for Luau.
+Popularity, Item-Item Collaborative Filtering (cosine similarity), and
+TruncatedSVD using a shared leave-one-out protocol (HitRate@3, NDCG@3,
+repeated splits, and player-level bootstrap 95% CI), and exports
+item_similarity_matrix.csv.
 
 Uses live data from data/events.jsonl when >= 10 players are present; otherwise
 falls back to a synthetic 180-player demo matching the same schema.
@@ -52,7 +54,7 @@ def build_implicit_matrix_from_live(df: pd.DataFrame) -> pd.DataFrame:
         meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
 
         if et == "pos_sample" and realm in ITEMS:
-            add(p, realm, 0.25)  # ~2s sample dwell weight
+            add(p, realm, 0.25)
         elif et == "realm_change" and realm in ITEMS:
             add(p, realm, 1.5)
         elif et == "fish_caught":
@@ -77,14 +79,12 @@ def build_implicit_matrix_from_live(df: pd.DataFrame) -> pd.DataFrame:
                 add(p, "DJZone", 1.0)
 
     mat = pd.DataFrame.from_dict(scores, orient="index").fillna(0.0)
-    # Keep only items with at least one player-level interaction in this window
-    # (e.g., DJZone logs server-level events, and some playlists may have 0 plays).
     active_cols = [c for c in ITEMS if c in mat.columns and mat[c].sum() > 0]
     return mat[active_cols]
 
 
 def generate_synthetic_matrix(n_players: int = 180) -> pd.DataFrame:
-    """Realistic Togetherland personas for learning & testing before launch."""
+    """Synthetic personas for offline testing when fewer than 10 live players exist."""
     rng = np.random.default_rng(42)
     personas = {
         "chill_social": {"Sakura": 4.0, "CozyIsland": 4.5, "PavilionPiano": 3.0, "Guitar_Hindi": 2.5, "Guitar_English": 2.0, "Fishing": 2.0},
@@ -99,7 +99,6 @@ def generate_synthetic_matrix(n_players: int = 180) -> pd.DataFrame:
         row = {"player_hash": f"p_sim{i:03d}"}
         for item in ITEMS:
             base = archetype.get(item, 0.25)
-            # Simulate sparsity: players haven't tried every activity yet
             if rng.random() < (0.78 if item in archetype else 0.18):
                 row[item] = round(max(0.0, rng.normal(base, 0.8)), 2)
             else:
@@ -116,63 +115,136 @@ def load_matrix() -> tuple[pd.DataFrame, bool]:
             real_players = df[~df["player_hash"].astype(str).str.startswith("server_")]["player_hash"].nunique()
             if real_players >= 10:
                 return build_implicit_matrix_from_live(df), False
-    print("[INFO] Less than 10 live players yet — using SYNTHETIC Togetherland matrix (180 players) for learning.")
+    print("[INFO] Less than 10 live players yet — using SYNTHETIC Togetherland matrix (180 players) for testing.")
     return generate_synthetic_matrix(180), True
 
 
-def recommend_item_cf(mat: pd.DataFrame, player_id: str, top_k: int = 3) -> list[tuple[str, float]]:
-    # Log-scale dampens power users so 500 fish don't drown out everything else
-    norm = np.log1p(mat)
-    item_sim = pd.DataFrame(
-        cosine_similarity(norm.T),
-        index=mat.columns,
-        columns=mat.columns,
-    )
-    user_vec = norm.loc[player_id]
-    unseen = user_vec[user_vec == 0].index
+# --- Reusable model builders (fit once, serve many requests) ---
+
+def fit_item_cf(train_mat: pd.DataFrame) -> pd.DataFrame:
+    """Compute log1p-scaled Item-Item cosine similarity matrix once."""
+    norm = np.log1p(train_mat)
+    return pd.DataFrame(cosine_similarity(norm.T), index=train_mat.columns, columns=train_mat.columns)
+
+
+def score_item_cf(user_raw: pd.Series, item_sim: pd.DataFrame, top_k: int = 3) -> list[tuple[str, float]]:
+    unseen = user_raw[user_raw == 0].index
     if len(unseen) == 0:
         return []
-
-    scores = item_sim.loc[unseen].dot(user_vec)
+    user_norm = np.log1p(user_raw)
+    scores = item_sim.loc[unseen].dot(user_norm)
     ranked = scores.sort_values(ascending=False).head(top_k)
     return [(item, round(float(score), 3)) for item, score in ranked.items()]
 
 
-def recommend_svd(mat: pd.DataFrame, player_id: str, n_factors: int = 4, top_k: int = 3) -> list[tuple[str, float]]:
-    norm = np.log1p(mat).to_numpy()
-    svd = TruncatedSVD(n_components=min(n_factors, mat.shape[1] - 1), random_state=42)
+def fit_svd(train_mat: pd.DataFrame, n_factors: int = 4) -> pd.DataFrame:
+    """Fit TruncatedSVD once and return reconstructed score DataFrame."""
+    norm = np.log1p(train_mat).to_numpy()
+    k = max(1, min(n_factors, train_mat.shape[1] - 1, train_mat.shape[0] - 1))
+    svd = TruncatedSVD(n_components=k, random_state=42)
     user_factors = svd.fit_transform(norm)
     recon = user_factors @ svd.components_
+    return pd.DataFrame(recon, index=train_mat.index, columns=train_mat.columns)
 
-    recon_df = pd.DataFrame(recon, index=mat.index, columns=mat.columns)
-    unseen = mat.loc[player_id][mat.loc[player_id] == 0].index
+
+def score_svd(player_id: str, user_raw: pd.Series, recon_df: pd.DataFrame, top_k: int = 3) -> list[tuple[str, float]]:
+    unseen = user_raw[user_raw == 0].index
+    if len(unseen) == 0:
+        return []
     ranked = recon_df.loc[player_id, unseen].sort_values(ascending=False).head(top_k)
     return [(item, round(float(score), 3)) for item, score in ranked.items()]
 
 
-def recommend_popular(mat: pd.DataFrame, top_k: int = 3) -> list[tuple[str, float]]:
+def score_popular(user_raw: pd.Series, pop_counts: pd.Series, top_k: int = 3) -> list[tuple[str, float]]:
+    unseen = user_raw[user_raw == 0].index
+    if len(unseen) == 0:
+        return []
+    ranked = pop_counts.loc[unseen].sort_values(ascending=False).head(top_k)
+    return [(item, int(count)) for item, count in ranked.items()]
+
+
+def recommend_popular(mat: pd.DataFrame, top_k: int = 3) -> list[tuple[str, int]]:
     pop = (mat > 0).sum(axis=0).sort_values(ascending=False).head(top_k)
     return [(item, int(count)) for item, count in pop.items()]
 
 
-def evaluate_hit_rate(mat: pd.DataFrame, method: str = "item_cf", k: int = 3) -> float:
-    """Leave-one-out evaluation: hide 1 active item per player, check if it's in Top-K."""
-    rng = np.random.default_rng(7)
-    hits, total = 0, 0
-    for pid in mat.index:
-        active = mat.loc[pid][mat.loc[pid] > 0].index.tolist()
-        if len(active) < 2:
-            continue
-        hidden = rng.choice(active)
-        masked = mat.copy()
-        masked.loc[pid, hidden] = 0.0
+def ndcg_at_k(hidden_item: str, rec_items: list[str], k: int = 3) -> float:
+    """Binary NDCG@K for a single held-out relevant item."""
+    for rank, item in enumerate(rec_items[:k], start=1):
+        if item == hidden_item:
+            return float(1.0 / np.log2(rank + 1))
+    return 0.0
 
-        recs = recommend_item_cf(masked, pid, top_k=k) if method == "item_cf" else recommend_svd(masked, pid, top_k=k)
-        rec_items = [item for item, _ in recs]
-        hits += int(hidden in rec_items)
-        total += 1
 
-    return hits / total if total > 0 else 0.0
+def bootstrap_ci(values: np.ndarray, n_boot: int = 1000, seed: int = 42) -> tuple[float, float]:
+    rng = np.random.default_rng(seed)
+    means = [rng.choice(values, size=len(values), replace=True).mean() for _ in range(n_boot)]
+    return (float(np.percentile(means, 2.5)), float(np.percentile(means, 97.5)))
+
+
+def evaluate_all_models(
+    mat: pd.DataFrame,
+    k: int = 3,
+    n_repeats: int = 20,
+    seed: int = 7,
+) -> dict[str, dict]:
+    """Shared leave-one-out evaluation across Popularity, Item-CF, and SVD.
+
+    For each player with >= 2 active items and each repeat, masks one active
+    item, refits every model on the masked training matrix ONLY, and evaluates
+    on the exact same held-out item and unseen candidate set.
+    """
+    eligible = [pid for pid in mat.index if int((mat.loc[pid] > 0).sum()) >= 2]
+    rng = np.random.default_rng(seed)
+
+    results = {name: {"hr_runs": [], "ndcg_runs": [], "last_hits": []} for name in ("popularity", "item_cf", "svd")}
+
+    for _ in range(n_repeats):
+        hr = {name: [] for name in results}
+        ndcg = {name: [] for name in results}
+
+        for pid in eligible:
+            active = mat.loc[pid][mat.loc[pid] > 0].index.tolist()
+            hidden = str(rng.choice(active))
+
+            # Mask ONLY this held-out interaction in-place on a single copy
+            train_mat = mat.copy()
+            train_mat.at[pid, hidden] = 0.0
+            user_raw = train_mat.loc[pid]
+
+            pop_counts = (train_mat > 0).sum(axis=0)
+            sim_mat = fit_item_cf(train_mat)
+            recon_df = fit_svd(train_mat, n_factors=4)
+
+            preds = {
+                "popularity": [it for it, _ in score_popular(user_raw, pop_counts, top_k=k)],
+                "item_cf": [it for it, _ in score_item_cf(user_raw, sim_mat, top_k=k)],
+                "svd": [it for it, _ in score_svd(pid, user_raw, recon_df, top_k=k)],
+            }
+            for name, rec_items in preds.items():
+                hr[name].append(1.0 if hidden in rec_items else 0.0)
+                ndcg[name].append(ndcg_at_k(hidden, rec_items, k=k))
+
+        for name in results:
+            results[name]["hr_runs"].append(float(np.mean(hr[name])))
+            results[name]["ndcg_runs"].append(float(np.mean(ndcg[name])))
+            results[name]["last_hits"] = hr[name]
+
+    summary = {}
+    for name, d in results.items():
+        hits_arr = np.asarray(d["last_hits"])
+        ci_lo, ci_hi = bootstrap_ci(hits_arr)
+        summary[name] = {
+            "n_players": len(eligible),
+            "n_repeats": n_repeats,
+            "hr_mean": float(np.mean(d["hr_runs"])),
+            "hr_std": float(np.std(d["hr_runs"])),
+            "ndcg_mean": float(np.mean(d["ndcg_runs"])),
+            "ndcg_std": float(np.std(d["ndcg_runs"])),
+            "last_hits": int(hits_arr.sum()),
+            "ci_95": (ci_lo, ci_hi),
+        }
+    return summary
 
 
 def main():
@@ -182,31 +254,36 @@ def main():
     print(f"Matrix shape: {mat.shape[0]} players x {mat.shape[1]} items")
     print(f"Sparsity:     {(mat.to_numpy() == 0).mean():.1%} zeros")
 
-    # 1. Cold-start recommendations (for a brand-new player)
+    # Fit once and reuse across all example requests
+    item_sim = fit_item_cf(mat)
+    svd_recon = fit_svd(mat, n_factors=4)
+
     print("\n[Cold-Start Popularity Top-3]:", recommend_popular(mat, top_k=3))
 
-    # 2. Example personalized recommendations
     sample_pid = mat.index[0]
-    liked = mat.loc[sample_pid][mat.loc[sample_pid] > 0].sort_values(ascending=False).to_dict()
+    user_raw = mat.loc[sample_pid]
+    liked = user_raw[user_raw > 0].sort_values(ascending=False).to_dict()
     print(f"\nSample Player: {sample_pid}")
     print("  Already tried:", liked)
-    print("  Item-CF Top-3:", recommend_item_cf(mat, sample_pid, top_k=3))
-    print("  SVD     Top-3:", recommend_svd(mat, sample_pid, top_k=3))
+    print("  Item-CF Top-3:", score_item_cf(user_raw, item_sim, top_k=3))
+    print("  SVD     Top-3:", score_svd(sample_pid, user_raw, svd_recon, top_k=3))
 
-    # 3. Export item-item similarity table (ready to paste into Roblox Luau later!)
-    norm = np.log1p(mat)
-    sim = pd.DataFrame(cosine_similarity(norm.T), index=mat.columns, columns=mat.columns).round(3)
     out_sim = Path(__file__).parent / "outputs" / "item_similarity_matrix.csv"
     out_sim.parent.mkdir(exist_ok=True)
-    sim.to_csv(out_sim)
+    item_sim.round(3).to_csv(out_sim)
     print(f"\nSaved Item-Item Similarity Matrix -> {out_sim}")
 
-    # 4. Offline evaluation (HitRate@3)
-    hr_cf = evaluate_hit_rate(mat, method="item_cf", k=3)
-    hr_svd = evaluate_hit_rate(mat, method="svd", k=3)
-    print(f"\n[Offline Evaluation — Leave-One-Out HitRate@3]")
-    print(f"  Item-CF HitRate@3: {hr_cf:.1%}")
-    print(f"  SVD     HitRate@3: {hr_svd:.1%}")
+    eval_res = evaluate_all_models(mat, k=3, n_repeats=15, seed=7)
+    n_el = eval_res["item_cf"]["n_players"]
+    n_rep = eval_res["item_cf"]["n_repeats"]
+    print(f"\n[Shared Leave-One-Out Evaluation — n={n_el} eligible players, {n_rep} repeats, refit per split]")
+    for name, m in eval_res.items():
+        lo, hi = m["ci_95"]
+        print(
+            f"  {name:11s} | HitRate@3: {m['hr_mean']:.1%} ± {m['hr_std']:.1%} "
+            f"(last run: {m['last_hits']}/{n_el}, 95% CI [{lo:.1%}, {hi:.1%}]) "
+            f"| NDCG@3: {m['ndcg_mean']:.3f} ± {m['ndcg_std']:.3f}"
+        )
 
 
 if __name__ == "__main__":

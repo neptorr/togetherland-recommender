@@ -26,3 +26,6 @@ jobs:
 
       - name: Run recommender smoke test (synthetic demo mode)
         run: python recommender.py
+
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v

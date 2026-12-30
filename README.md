@@ -3,7 +3,7 @@
 ![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
 ![CI](https://github.com/neptorr/togetherland-recommender/actions/workflows/ci.yml/badge.svg)
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
-![HitRate@3](https://img.shields.io/badge/Item--CF%20HitRate%403-71.4%25-38bdf8)
+![HitRate@3](https://img.shields.io/badge/Item--CF%20HitRate%403-73.3%25-38bdf8)
 
 An **implicit-feedback recommendation system** built on live gameplay data from **`[ RELAPSE ] Togetherland | CH 1`** (Roblox).
 
@@ -16,26 +16,27 @@ Instead of explicit 1–5 star ratings (which games rarely have), this builds a 
 ## Live Evaluation Results (`38 active players × 8 active items`)
 
 - **Matrix sparsity:** **`70.1%` zeros** *(items with no per-player events in this window — `DJZone` server-level plays, `PavilionPiano`, and `Guitar_Global` — are excluded automatically; `C.Hindi` / `C.English` guitar variants are merged into `Guitar_Hindi` / `Guitar_English`)*
+- **Evaluation protocol:** Shared leave-one-out split across **`n=28` eligible players** (those with `≥ 2` active items), **`15` repeats**, refitting every model on the masked training matrix only.
 - **Cold-start Popularity Top-3:** `Guitar_English` (18 players), `Guitar_Hindi` (16), `Fishing` (15)
 
-| Model | Leave-One-Out `HitRate@3` | Takeaway |
-| :--- | ---: | :--- |
-| **Popularity Baseline** | **`75.0%`** | Hard to beat on very small, sparse early datasets |
-| **Item-Item CF (Cosine)** | **`71.4%`** | Beats SVD by **+14.3 pp**; interpretable & fast in Luau |
-| **TruncatedSVD (`k=4`)** | **`57.1%`** | Needs denser player-item history to shine |
+| Model | `HitRate@3` (15 repeats) | `95% CI` (last run) | `NDCG@3` |
+| :--- | ---: | ---: | ---: |
+| **Item-Item CF (Cosine)** | **`73.3% ± 2.6%`** | `[57.1%, 89.3%]` | **`0.558 ± 0.027`** |
+| **Popularity Baseline** | **`72.6% ± 5.0%`** | `[46.4%, 82.1%]` | **`0.556 ± 0.052`** |
+| **TruncatedSVD (`k=4`)** | **`58.8% ± 2.6%`** | `[39.3%, 75.0%]` | **`0.455 ± 0.019`** |
 
-> **Honest ML takeaway:** Testing against a simple popularity baseline revealed why hybrid cold-start fallback matters. With only `38` active players across the 8 observed items, popularity slightly outperforms CF/SVD — so using popularity for new/sparse users and switching to Item-CF once a player builds history gives the best experience.
+> **Honest takeaway:** Across 15 shared splits, **Item-CF and Popularity are essentially tied** with heavily overlapping 95% CIs (`n=28` eligible players is still small). Using popularity as a cold-start fallback and switching to Item-CF once a player builds history is the safest choice until more multi-player data arrives.
 
-![Togetherland Recommender Results](assets/recommender_eval_live.png)
+![Togetherland Recommender Results](assets/recommender_eval_v2.png)
 
 ---
 
 ## What I Learned From the Data
 
 - **Real player groups showed up fast:** Even with 38 active players, action fans paired `RacingIsland` and `ShooterIsland`, chill players paired `Sakura` and `CozyIsland`, and fishers tended to play Hindi guitar.
-- **Simple popularity still wins early:** With 70.1% sparsity, a basic popularity list (`75.0%`) edged out Item-CF (`71.4%`) and SVD (`57.1%`). That’s why keeping popularity as a cold-start fallback matters.
+- **Item-CF and Popularity are tied early:** With only `n=28` eligible players and 70.1% sparsity, Item-CF (`73.3% ± 2.6%`, `NDCG@3 = 0.558`) barely edges out Popularity (`72.6% ± 5.0%`, `NDCG@3 = 0.556`) with overlapping CIs. That’s why keeping popularity as a cold-start fallback matters.
 - **Data cleanup changed the picture:** Merging `C.Hindi`/`C.English` into the main Guitar playlists and dropping empty/server-only rows (`DJZone`, `PavilionPiano`, `Guitar_Global`) cut sparsity from 78.2% to 70.1% and made the similarity matrix way cleaner.
-- **Next step:** Collect more multi-player sessions so collaborative filtering and SVD have enough overlap to pull ahead of popularity.
+- **Known limitation & next step:** Interaction weights (`fish=2.0`, `shooter=3.0`, etc.) are manual starting values and haven't been tuned against future retention yet. Next step is collecting more players and validating weights on a chronological holdout.
 
 ---
 
@@ -54,10 +55,9 @@ Even with 38 active players, the `log1p`-scaled cosine similarity matrix (`asset
 ## How It Works (`recommender.py`)
 
 1. **Implicit Strength Matrix + `np.log1p` Scaling:** Dampens power users so 500 fish caught don't drown out other interests.
-2. **Item-Item Collaborative Filtering (Cosine Similarity):** Recommends untried activities using `"players who enjoyed X also tried Y"`. Exports [`assets/item_similarity_matrix.csv`](assets/item_similarity_matrix.csv), small enough to embed directly inside Roblox `Luau`.
-3. **Matrix Factorization (`TruncatedSVD`):** Learns `k=4` latent taste factors across player styles.
-4. **Cold-Start Fallback:** Falls back to popularity ranking for brand-new players with no history.
-5. **Leave-One-Out Evaluation (`HitRate@3`):** Holds out one active item per player (with `≥ 2` active items) and measures how often each model ranks it in the Top 3.
+2. **Fit Once, Serve Many:** `fit_item_cf()` computes the cosine similarity matrix once and `fit_svd()` fits `TruncatedSVD` (`k=4`) once; `score_item_cf()`, `score_svd()`, and `score_popular()` reuse them across requests. Exports [`assets/item_similarity_matrix.csv`](assets/item_similarity_matrix.csv).
+3. **Cold-Start Fallback:** Falls back to popularity ranking for brand-new players with no history.
+4. **Shared Leave-One-Out Evaluation (`evaluate_all_models`):** For each eligible player and repeat, masks one active item, refits all three models on the masked training matrix only, and reports `HitRate@3`, `NDCG@3`, and bootstrap 95% CIs on the exact same held-out item.
 
 ---
 
