@@ -30,6 +30,15 @@ Instead of explicit 1–5 star ratings (which games rarely have), this builds a 
 
 ---
 
+## What I Learned From the Data
+
+- **Real player groups showed up fast:** Even with 38 active players, action fans paired `RacingIsland` and `ShooterIsland`, chill players paired `Sakura` and `CozyIsland`, and fishers tended to play Hindi guitar.
+- **Simple popularity still wins early:** With 70.1% sparsity, a basic popularity list (`75.0%`) edged out Item-CF (`71.4%`) and SVD (`57.1%`). That’s why keeping popularity as a cold-start fallback matters.
+- **Data cleanup changed the picture:** Merging `C.Hindi`/`C.English` into the main Guitar playlists and dropping empty/server-only rows (`DJZone`, `PavilionPiano`, `Guitar_Global`) cut sparsity from 78.2% to 70.1% and made the similarity matrix way cleaner.
+- **Next step:** Collect more multi-player sessions so collaborative filtering and SVD have enough overlap to pull ahead of popularity.
+
+---
+
 ## Real Player Archetypes Discovered
 
 Even with 38 active players, the `log1p`-scaled cosine similarity matrix (`assets/item_similarity_matrix.csv`) already uncovered clear gameplay clusters:
