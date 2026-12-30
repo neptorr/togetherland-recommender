@@ -1,15 +1,56 @@
 # Togetherland Recommendation System
 
-A student project exploring **implicit-feedback recommendation systems** using gameplay data from my Roblox game **`[ RELAPSE ] Togetherland | CH 1`**.
+![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
+![CI](https://github.com/neptorr/togetherland-recommender/actions/workflows/ci.yml/badge.svg)
+![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
+![HitRate@3](https://img.shields.io/badge/Item--CF%20HitRate%403-71.4%25-38bdf8)
 
-Instead of explicit 1–5 star ratings (which games rarely have), this recommends untried **islands, activities, and music playlists** from player behavior like dwell time, island visits, fish catches, shooter matches, storyline progress, and music plays.
+An **implicit-feedback recommendation system** built on live gameplay data from **`[ RELAPSE ] Togetherland | CH 1`** (Roblox).
 
-## What's Inside (`recommender.py`)
-- **Implicit Feedback + Log Scaling (`np.log1p`):** Builds a `player_hash × item` matrix and dampens heavy power users so one activity doesn't dominate everything.
-- **Item-Item Collaborative Filtering (Cosine Similarity):** Finds similar activities (`"players who enjoyed X also tried Y"`) and saves a small `item_similarity_matrix.csv` that can be embedded directly in Roblox `Luau`.
-- **Matrix Factorization (`TruncatedSVD`):** Learns latent taste factors across different player styles.
-- **Cold-Start Fallback:** Uses popularity ranking when a brand-new player has no history yet.
-- **Leave-One-Out Evaluation (`HitRate@3`):** Hides one active item per player to compare how often Item-CF vs. SVD ranks it in the Top 3.
+Instead of explicit 1–5 star ratings (which games rarely have), this builds a `player_hash × item` affinity matrix from real in-game actions — island dwell time, realm visits, fishing catches, shooter matches, storyline progression, and music plays — and compares **Item-Item Collaborative Filtering**, **TruncatedSVD**, and a **Popularity baseline** using Leave-One-Out `HitRate@3`.
+
+> **Privacy note:** Raw player logs (`data/events.jsonl`) are ignored in Git. Only the anonymized aggregate `assets/item_similarity_matrix.csv` and chart are committed.
+
+---
+
+## Live Evaluation Results (`38 active players × 11 items`)
+
+- **Matrix sparsity:** **`78.2%` zeros**
+- **Cold-start Popularity Top-3:** `Guitar_English` (18 players), `Guitar_Hindi` (16), `Fishing` (15)
+
+| Model | Leave-One-Out `HitRate@3` | Takeaway |
+| :--- | ---: | :--- |
+| **Popularity Baseline** | **`75.0%`** | Hard to beat on very small, sparse early datasets |
+| **Item-Item CF (Cosine)** | **`71.4%`** | Beats SVD by **+10.7 pp**; interpretable & fast in Luau |
+| **TruncatedSVD (`k=4`)** | **`60.7%`** | Needs denser player-item history to shine |
+
+> **Honest ML takeaway:** Testing against a simple popularity baseline revealed why hybrid cold-start fallback matters. With only `38` players who interacted with the 11 tracked non-Main items, popularity slightly outperforms CF/SVD — so using popularity for new/sparse users and switching to Item-CF once a player builds history gives the best experience.
+
+![Togetherland Recommender Results](assets/recommender_results.png)
+
+---
+
+## Real Player Archetypes Discovered
+
+Even with 38 active players, the `log1p`-scaled cosine similarity matrix (`assets/item_similarity_matrix.csv`) already uncovered clear gameplay clusters:
+
+- **Scenic / Chill:** `Sakura` ↔ `CozyIsland` (**`0.63`**)
+- **Competitive / Action:** `RacingIsland` ↔ `ShooterIsland` (**`0.69`**)
+- **Music Lovers:** `Guitar_English` ↔ `Guitar_Hindi` (**`0.57`**)
+- **Relaxed Hangout:** `Fishing` ↔ `Guitar_Hindi` (**`0.47`**)
+- **Story Explorers:** `Storyline` ↔ `CozyIsland` (**`0.46`**)
+
+---
+
+## How It Works (`recommender.py`)
+
+1. **Implicit Strength Matrix + `np.log1p` Scaling:** Dampens power users so 500 fish caught don't drown out other interests.
+2. **Item-Item Collaborative Filtering (Cosine Similarity):** Recommends untried activities using `"players who enjoyed X also tried Y"`. Exports [`assets/item_similarity_matrix.csv`](assets/item_similarity_matrix.csv), small enough to embed directly inside Roblox `Luau`.
+3. **Matrix Factorization (`TruncatedSVD`):** Learns `k=4` latent taste factors across player styles.
+4. **Cold-Start Fallback:** Falls back to popularity ranking for brand-new players with no history.
+5. **Leave-One-Out Evaluation (`HitRate@3`):** Holds out one active item per player (with `≥ 2` active items) and measures how often each model ranks it in the Top 3.
+
+---
 
 ## Running Locally
 
@@ -18,7 +59,12 @@ pip install -r requirements.txt
 python recommender.py
 ```
 
-If there are fewer than 10 live players in `data/events.jsonl`, the script automatically generates a clearly labeled **180-player synthetic demo** matching Togetherland's schema so you can run and test everything right away.
+If fewer than 10 live players exist in `data/events.jsonl`, `recommender.py` automatically falls back to a clearly labeled **180-player synthetic demo** matching Togetherland's schema so anyone can run and verify it immediately.
+
+---
+
+## Related Repo
+- **Telemetry & ML Pipeline (separate project):** https://github.com/neptorr/togetherland-telemetry-ml
 
 ## License
 Licensed under the [MIT License](LICENSE).
