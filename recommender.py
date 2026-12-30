@@ -64,18 +64,23 @@ def build_implicit_matrix_from_live(df: pd.DataFrame) -> pd.DataFrame:
         elif et == "music_play":
             src = meta.get("source")
             pl = meta.get("playlist")
-            if src == "Guitar" and pl in ("English", "Hindi", "Global"):
-                add(p, f"Guitar_{pl}", 2.0)
+            if src == "Guitar":
+                if pl in ("English", "C.English"):
+                    add(p, "Guitar_English", 2.0)
+                elif pl in ("Hindi", "C.Hindi"):
+                    add(p, "Guitar_Hindi", 2.0)
+                elif pl == "Global":
+                    add(p, "Guitar_Global", 2.0)
             elif src == "PavilionPiano":
                 add(p, "PavilionPiano", 1.5)
             elif src == "DJZone":
                 add(p, "DJZone", 1.0)
 
     mat = pd.DataFrame.from_dict(scores, orient="index").fillna(0.0)
-    for col in ITEMS:
-        if col not in mat.columns:
-            mat[col] = 0.0
-    return mat[ITEMS]
+    # Keep only items with at least one player-level interaction in this window
+    # (e.g., DJZone logs server-level events, and some playlists may have 0 plays).
+    active_cols = [c for c in ITEMS if c in mat.columns and mat[c].sum() > 0]
+    return mat[active_cols]
 
 
 def generate_synthetic_matrix(n_players: int = 180) -> pd.DataFrame:

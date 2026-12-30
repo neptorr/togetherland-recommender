@@ -13,18 +13,18 @@ Instead of explicit 1–5 star ratings (which games rarely have), this builds a 
 
 ---
 
-## Live Evaluation Results (`38 active players × 11 items`)
+## Live Evaluation Results (`38 active players × 8 active items`)
 
-- **Matrix sparsity:** **`78.2%` zeros**
+- **Matrix sparsity:** **`70.1%` zeros** *(items with no per-player events in this window — `DJZone` server-level plays, `PavilionPiano`, and `Guitar_Global` — are excluded automatically; `C.Hindi` / `C.English` guitar variants are merged into `Guitar_Hindi` / `Guitar_English`)*
 - **Cold-start Popularity Top-3:** `Guitar_English` (18 players), `Guitar_Hindi` (16), `Fishing` (15)
 
 | Model | Leave-One-Out `HitRate@3` | Takeaway |
 | :--- | ---: | :--- |
 | **Popularity Baseline** | **`75.0%`** | Hard to beat on very small, sparse early datasets |
-| **Item-Item CF (Cosine)** | **`71.4%`** | Beats SVD by **+10.7 pp**; interpretable & fast in Luau |
-| **TruncatedSVD (`k=4`)** | **`60.7%`** | Needs denser player-item history to shine |
+| **Item-Item CF (Cosine)** | **`71.4%`** | Beats SVD by **+14.3 pp**; interpretable & fast in Luau |
+| **TruncatedSVD (`k=4`)** | **`57.1%`** | Needs denser player-item history to shine |
 
-> **Honest ML takeaway:** Testing against a simple popularity baseline revealed why hybrid cold-start fallback matters. With only `38` players who interacted with the 11 tracked non-Main items, popularity slightly outperforms CF/SVD — so using popularity for new/sparse users and switching to Item-CF once a player builds history gives the best experience.
+> **Honest ML takeaway:** Testing against a simple popularity baseline revealed why hybrid cold-start fallback matters. With only `38` active players across the 8 observed items, popularity slightly outperforms CF/SVD — so using popularity for new/sparse users and switching to Item-CF once a player builds history gives the best experience.
 
 ![Togetherland Recommender Results](assets/recommender_results.png)
 
@@ -36,8 +36,8 @@ Even with 38 active players, the `log1p`-scaled cosine similarity matrix (`asset
 
 - **Scenic / Chill:** `Sakura` ↔ `CozyIsland` (**`0.63`**)
 - **Competitive / Action:** `RacingIsland` ↔ `ShooterIsland` (**`0.69`**)
-- **Music Lovers:** `Guitar_English` ↔ `Guitar_Hindi` (**`0.57`**)
-- **Relaxed Hangout:** `Fishing` ↔ `Guitar_Hindi` (**`0.47`**)
+- **Music Lovers:** `Guitar_English` ↔ `Guitar_Hindi` (**`0.59`**)
+- **Relaxed Hangout:** `Fishing` ↔ `Guitar_Hindi` (**`0.46`**)
 - **Story Explorers:** `Storyline` ↔ `CozyIsland` (**`0.46`**)
 
 ---
