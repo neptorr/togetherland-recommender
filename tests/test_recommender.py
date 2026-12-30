@@ -71,6 +71,30 @@ class TestRecommender(unittest.TestCase):
         with self.assertRaises(ValueError):
             evaluate_all_models(empty, k=3, n_repeats=2)
 
+    def test_chronological_eval_predicts_future_new_items(self):
+        import pandas as pd
+        from recommender import evaluate_chronological
+        rows = [
+            # Past window (70%): p1 & p2 try Sakura & CozyIsland; p3 tries Fishing & Guitar_Hindi
+            {"ingested_at": "2026-12-01T00:00:00Z", "player_hash": "p1", "event_type": "realm_change", "realm": "Sakura"},
+            {"ingested_at": "2026-12-01T00:01:00Z", "player_hash": "p1", "event_type": "realm_change", "realm": "CozyIsland"},
+            {"ingested_at": "2026-12-01T00:02:00Z", "player_hash": "p2", "event_type": "realm_change", "realm": "Sakura"},
+            {"ingested_at": "2026-12-01T00:03:00Z", "player_hash": "p2", "event_type": "realm_change", "realm": "CozyIsland"},
+            {"ingested_at": "2026-12-01T00:04:00Z", "player_hash": "p3", "event_type": "fish_caught", "realm": "Main"},
+            {"ingested_at": "2026-12-01T00:05:00Z", "player_hash": "p4", "event_type": "realm_change", "realm": "Sakura"},
+            {"ingested_at": "2026-12-01T00:06:00Z", "player_hash": "p4", "event_type": "realm_change", "realm": "RacingIsland"},
+            # Future window (30%): p4 tries NEW item CozyIsland; p3 tries NEW item Sakura
+            {"ingested_at": "2026-12-02T00:00:00Z", "player_hash": "p4", "event_type": "realm_change", "realm": "CozyIsland"},
+            {"ingested_at": "2026-12-02T00:01:00Z", "player_hash": "p3", "event_type": "realm_change", "realm": "Sakura"},
+        ]
+        res = evaluate_chronological(pd.DataFrame(rows), train_quantile=0.70, k=3)
+        self.assertEqual(res["status"], "ok")
+        self.assertEqual(res["n_eval"], 2)
+        for name in ("popularity", "item_cf", "svd"):
+            self.assertTrue(0.0 <= res[name]["hit_rate"] <= 1.0)
+            self.assertTrue(0.0 <= res[name]["recall"] <= 1.0)
+            self.assertTrue(0.0 <= res[name]["ndcg"] <= 1.0)
+
 
 if __name__ == "__main__":
     unittest.main()

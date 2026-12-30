@@ -29,6 +29,17 @@ Instead of explicit 1–5 star ratings (which games rarely have), this builds a 
 
 > **Honest takeaway:** Across 15 shared splits, **Item-CF and Popularity are statistically indistinguishable** (`95% CI` spans `-20.2%` to `+20.7%`). Using popularity as a cold-start fallback and switching to Item-CF once a player builds history is the safest choice until more multi-player data arrives.
 
+### Chronological Holdout (70% Past / 30% Future by `ingested_at`)
+`evaluate_chronological()` splits raw events strictly by UTC timestamp (`cutoff: 2026-12-29 19:10:29 UTC`, `30` train players / `16` test players) and scores whether models trained **only on the past** predict genuinely **new future items** tried by returning players:
+
+| Model | `HitRate@3` | `Recall@3` | `NDCG@3` |
+| :--- | ---: | ---: | ---: |
+| **Popularity** | `100.0%` (`3/3`) | `100.0%` | `0.877` |
+| **Item-Item CF** | `66.7%` (`2/3`) | `66.7%` | `0.667` |
+| **TruncatedSVD (`k=4`)** | `66.7%` (`2/3`) | `66.7%` | `0.667` |
+
+*(Only `n=3` returning players tried a brand-new item during this 49.5h window — far too small to rank models, so this is included as a working leakage-free temporal benchmark that scales automatically as more days of data are collected.)*
+
 ![Togetherland Recommender Results](assets/recommender_eval_v2.png)
 
 ---

@@ -276,6 +276,116 @@ def evaluate_all_models(
     return summary
 
 
+def evaluate_chronological(
+    df: pd.DataFrame,
+    train_quantile: float = 0.70,
+    k: int = 3,
+) -> dict:
+    """Chronological holdout: fit models on past events, evaluate on future NEW items.
+
+    Splits raw events strictly by `ingested_at` timestamp (UTC). Evaluates each
+    returning player present in both windows who tried at least one item in the
+    future window that they had NOT tried in the training window.
+    """
+    if df.empty or "ingested_at" not in df.columns:
+        return {"status": "missing_timestamps"}
+
+    work = df.copy()
+    work["_ts"] = pd.to_datetime(work["ingested_at"], utc=True, errors="coerce")
+    work = work.dropna(subset=["_ts"])
+    if len(work) < 2:
+        return {"status": "insufficient_events"}
+
+    cutoff = work["_ts"].quantile(train_quantile)
+    train_df = work[work["_ts"] <= cutoff]
+    test_df = work[work["_ts"] > cutoff]
+
+    train_mat = build_implicit_matrix_from_live(train_df)
+    test_mat = build_implicit_matrix_from_live(test_df)
+    if train_mat.empty or test_mat.empty or train_mat.shape[1] < 2:
+        return {"status": "insufficient_split_data", "cutoff": str(cutoff)}
+
+    # Align test columns to training item universe
+    common_items = [c for c in train_mat.columns if c in test_mat.columns]
+    if not common_items:
+        return {"status": "no_common_items", "cutoff": str(cutoff)}
+
+    pop_counts = (train_mat > 0).sum(axis=0)
+    sim_mat = fit_item_cf(train_mat)
+    recon_df = fit_svd(train_mat, n_factors=4)
+
+    overlap_players = sorted(set(train_mat.index) & set(test_mat.index))
+    metrics = {name: {"hits": [], "recalls": [], "ndcgs": []} for name in ("popularity", "item_cf", "svd")}
+
+    for pid in overlap_players:
+        user_train = train_mat.loc[pid]
+        seen = set(user_train[user_train > 0].index)
+        future_active = set(test_mat.loc[pid][test_mat.loc[pid] > 0].index)
+        new_future = (future_active - seen) & set(train_mat.columns)
+        if not new_future:
+            continue
+
+        preds = {
+            "popularity": [it for it, _ in score_popular(user_train, pop_counts, top_k=k)],
+            "item_cf": [it for it, _ in score_item_cf(user_train, sim_mat, top_k=k)],
+            "svd": [it for it, _ in score_svd(pid, user_train, recon_df, top_k=k)],
+        }
+        for name, recs in preds.items():
+            rec_set = set(recs[:k])
+            hit_items = rec_set & new_future
+            metrics[name]["hits"].append(1.0 if hit_items else 0.0)
+            metrics[name]["recalls"].append(len(hit_items) / len(new_future))
+            # Binary NDCG@K against the set of future new items
+            dcg = sum(1.0 / np.log2(rank + 1) for rank, it in enumerate(recs[:k], start=1) if it in new_future)
+            idcg = sum(1.0 / np.log2(rank + 1) for rank in range(1, min(k, len(new_future)) + 1))
+            metrics[name]["ndcgs"].append(dcg / idcg if idcg > 0 else 0.0)
+
+    n_eval = len(metrics["popularity"]["hits"])
+    if n_eval == 0:
+        return {
+            "status": "no_new_future_interactions",
+            "cutoff": str(cutoff),
+            "overlap_players": len(overlap_players),
+            "train_players": int(train_mat.shape[0]),
+            "test_players": int(test_mat.shape[0]),
+        }
+
+    out = {
+        "status": "ok",
+        "cutoff": str(cutoff),
+        "train_players": int(train_mat.shape[0]),
+        "test_players": int(test_mat.shape[0]),
+        "overlap_players": len(overlap_players),
+        "n_eval": n_eval,
+    }
+    for name, m in metrics.items():
+        out[name] = {
+            "hit_rate": float(np.mean(m["hits"])),
+            "hits": int(sum(m["hits"])),
+            "recall": float(np.mean(m["recalls"])),
+            "ndcg": float(np.mean(m["ndcgs"])),
+        }
+    return out
+
+
+def load_live_events() -> pd.DataFrame:
+    """Load raw valid JSON dicts from data/events.jsonl (skipping malformed lines)."""
+    if not LIVE_FILE.exists():
+        return pd.DataFrame()
+    raw = []
+    for line in LIVE_FILE.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            rec = json.loads(line)
+            if isinstance(rec, dict):
+                raw.append(rec)
+        except json.JSONDecodeError:
+            continue
+    return pd.DataFrame(raw) if raw else pd.DataFrame()
+
+
 def main():
     mat, is_synthetic = load_matrix()
     mode = "SYNTHETIC DEMO" if is_synthetic else "LIVE TOGETHERLAND DATA"
@@ -316,6 +426,24 @@ def main():
         )
     diff_mean, diff_lo, diff_hi = eval_res["item_cf_minus_pop_ci"]
     print(f"  Item-CF - Popularity HR@3: {diff_mean:+.1%} (paired 95% CI [{diff_lo:+.1%}, {diff_hi:+.1%}])")
+
+    if not is_synthetic:
+        raw_df = load_live_events()
+        chrono = evaluate_chronological(raw_df, train_quantile=0.70, k=3)
+        print("\n[Chronological Holdout — 70% past / 30% future by ingested_at]")
+        if chrono.get("status") == "ok":
+            print(
+                f"  Cutoff: {chrono['cutoff']} | Train: {chrono['train_players']} players | "
+                f"Test: {chrono['test_players']} | Returning w/ new items: n={chrono['n_eval']}"
+            )
+            for name in ("popularity", "item_cf", "svd"):
+                m = chrono[name]
+                print(
+                    f"  {name:11s} | HitRate@3: {m['hit_rate']:.1%} ({m['hits']}/{chrono['n_eval']}) "
+                    f"| Recall@3: {m['recall']:.1%} | NDCG@3: {m['ndcg']:.3f}"
+                )
+        else:
+            print(f"  Skipped ({chrono.get('status')}) — need longer multi-day window.")
 
 
 if __name__ == "__main__":
