@@ -42,10 +42,13 @@ def build_implicit_matrix_from_live(df: pd.DataFrame) -> pd.DataFrame:
     scores = {}
 
     def add(player: str, item: str, weight: float):
-        if item not in ITEMS or not isinstance(player, str) or not player.strip() or player.startswith("server_"):
+        if item not in ITEMS or not isinstance(player, str):
             return
-        scores.setdefault(player, {})
-        scores[player][item] = scores[player].get(item, 0.0) + weight
+        pid = player.strip()
+        if not pid or pid.startswith("server_"):
+            return
+        scores.setdefault(pid, {})
+        scores[pid][item] = scores[pid].get(item, 0.0) + weight
 
     if df.empty:
         return pd.DataFrame(columns=[])
@@ -114,13 +117,24 @@ def generate_synthetic_matrix(n_players: int = 180) -> pd.DataFrame:
 
 def load_matrix() -> tuple[pd.DataFrame, bool]:
     if LIVE_FILE.exists():
-        raw = [json.loads(line) for line in LIVE_FILE.read_text(encoding="utf-8").splitlines() if line.strip()]
-        df = pd.DataFrame(raw)
-        if not df.empty:
-            real_players = df[~df["player_hash"].astype(str).str.startswith("server_")]["player_hash"].nunique()
-            if real_players >= 10:
-                return build_implicit_matrix_from_live(df), False
-    print("[INFO] Less than 10 live players yet — using SYNTHETIC Togetherland matrix (180 players) for testing.")
+        raw = []
+        for line in LIVE_FILE.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rec = json.loads(line)
+                if isinstance(rec, dict):
+                    raw.append(rec)
+            except json.JSONDecodeError:
+                continue
+        if raw:
+            df = pd.DataFrame(raw)
+            if {"player_hash", "event_type"}.issubset(df.columns):
+                mat = build_implicit_matrix_from_live(df)
+                if mat.shape[0] >= 10 and mat.shape[1] >= 2:
+                    return mat, False
+    print("[INFO] Less than 10 valid live players yet — using SYNTHETIC Togetherland matrix (180 players) for testing.")
     return generate_synthetic_matrix(180), True
 
 
@@ -200,6 +214,8 @@ def evaluate_all_models(
     on the exact same held-out item and unseen candidate set.
     """
     eligible = [pid for pid in mat.index if int((mat.loc[pid] > 0).sum()) >= 2]
+    if not eligible:
+        raise ValueError("Cannot run leave-one-out evaluation: no players have >= 2 active items.")
     rng = np.random.default_rng(seed)
 
     n_el = len(eligible)

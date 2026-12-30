@@ -58,12 +58,18 @@ class TestRecommender(unittest.TestCase):
         df = pd.DataFrame([
             {"player_hash": float("nan"), "event_type": "fish_caught", "realm": "Main"},
             {"player_hash": "", "event_type": "fish_caught", "realm": "Main"},
-            {"player_hash": "server_1", "event_type": "music_play", "realm": "Main", "meta": {"source": "DJZone"}},
-            {"player_hash": "p_abc", "event_type": "fish_caught", "realm": "Main"},
+            {"player_hash": " server_1", "event_type": "music_play", "realm": "Main", "meta": {"source": "DJZone"}},
+            {"player_hash": " p_abc ", "event_type": "fish_caught", "realm": "Main"},
         ])
         mat = build_implicit_matrix_from_live(df)
         self.assertEqual(list(mat.index), ["p_abc"])
         self.assertEqual(list(mat.columns), ["Fishing"])
+
+    def test_eval_raises_on_zero_eligible_players(self):
+        import pandas as pd
+        empty = pd.DataFrame({"Fishing": [1.0]}, index=["p1"])
+        with self.assertRaises(ValueError):
+            evaluate_all_models(empty, k=3, n_repeats=2)
 
 
 if __name__ == "__main__":
