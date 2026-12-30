@@ -1,21 +1,13 @@
 """
-Stage 5: Implicit-Feedback Recommendation System for Togetherland
-------------------------------------------------------------------
-What you learn here:
-  1. Explicit vs. Implicit Feedback:
-     Games rarely have 1-5 star ratings. Instead we build a strength score
-     from real behavior (dwell time, fish catches, shooter matches, music plays).
-  2. Item-Item Collaborative Filtering (Cosine Similarity):
-     "Players who loved X also loved Y" — interpretable & easy to ship in Luau!
-  3. Matrix Factorization (TruncatedSVD):
-     Discovers latent player archetypes (e.g., Chill Social vs. Competitive Action).
-  4. Offline Ranking Evaluation (HitRate@K & Precision@K):
-     Hold out 1 item per player and measure how often it lands in the Top-K recs.
-  5. Cold-Start Fallback:
-     Popularity-based recommendations for brand-new players with zero history.
+Implicit-feedback recommendation system for Togetherland.
 
-Works automatically on LIVE data (data/events.jsonl) once >= 10 unique players exist,
-otherwise generates a clearly labeled SYNTHETIC multi-player demo matching Togetherland.
+Builds a player x item interaction matrix from telemetry events (dwell time,
+fish catches, shooter matches, storyline steps, music plays), compares
+Item-Item Collaborative Filtering (cosine similarity) vs. TruncatedSVD using
+leave-one-out HitRate@3, and exports item_similarity_matrix.csv for Luau.
+
+Uses live data from data/events.jsonl when >= 10 players are present; otherwise
+falls back to a synthetic 180-player demo matching the same schema.
 """
 
 import json
@@ -181,7 +173,7 @@ def evaluate_hit_rate(mat: pd.DataFrame, method: str = "item_cf", k: int = 3) ->
 def main():
     mat, is_synthetic = load_matrix()
     mode = "SYNTHETIC DEMO" if is_synthetic else "LIVE TOGETHERLAND DATA"
-    print(f"\n=== Stage 5: Togetherland Recommendation System ({mode}) ===")
+    print(f"\n=== Togetherland Recommendation System ({mode}) ===")
     print(f"Matrix shape: {mat.shape[0]} players x {mat.shape[1]} items")
     print(f"Sparsity:     {(mat.to_numpy() == 0).mean():.1%} zeros")
 
